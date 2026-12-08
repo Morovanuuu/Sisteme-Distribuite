@@ -26,6 +26,7 @@ public class StorageNode {
     private final Path dir;
     private final ExecutorService pool = Executors.newFixedThreadPool(16);
     private Discovery discovery;
+    private Bully bully;
 
     private StorageNode(String id, Path dir) {
         this.id = id;
@@ -36,9 +37,8 @@ public class StorageNode {
         String id = "unknown";
         int port = 0;
         String dir = "";
-        boolean isCoordinator = false;
 
-        // Parsare argumente de tipul: --id n1 --port 7001 --dir data/n1 --coordinator
+        // Parsare argumente de tipul: --id n1 --port 7001 --dir data/n1
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--id":
@@ -50,15 +50,16 @@ public class StorageNode {
                 case "--dir":
                     dir = args[++i];
                     break;
-                case "--coordinator":
-                    isCoordinator = true;
-                    break;
             }
         }
 
         // Verificăm dacă argumentele de bază au fost transmise
         if (id.equals("unknown") || port == 0 || dir.isEmpty()) {
             System.out.println("Eroare: Argumente incomplete. Rulați cu --id <ID> --port <PORT> --dir <DIR>");
+            System.exit(1);
+        }
+        if (Bully.rank(id) < 0) {
+            System.out.println("Eroare: ID-ul trebuie sa fie de forma n<numar> (ex. n1)");
             System.exit(1);
         }
 
@@ -68,18 +69,22 @@ public class StorageNode {
             directory.mkdirs();
         }
 
-        String rol = isCoordinator ? "coordonator" : "nod de stocare";
-        new StorageNode(id, Path.of(dir).toAbsolutePath().normalize()).run(port, dir, rol);
+        new StorageNode(id, Path.of(dir).toAbsolutePath().normalize()).run(port, dir);
     }
 
-    private void run(int port, String dirName, String rol) throws IOException {
+    private void run(int port, String dirName) throws IOException {
         try (ServerSocket server = new ServerSocket(port)) {
-            log(String.format("pornit: port TCP %d, director %s, rol: %s", port, dirName, rol));
-            discovery = new Discovery(id, m -> log(String.format("nod %s: %s (ultimul HELLO acum %d ms)",
-                    m, m.state(), System.currentTimeMillis() - m.lastSeen())));
+            log(String.format("pornit: port TCP %d, director %s", port, dirName));
+            discovery = new Discovery(id, m -> {
+                log(String.format("nod %s: %s (ultimul HELLO acum %d ms)",
+                        m, m.state(), System.currentTimeMillis() - m.lastSeen()));
+                bully.onMemberChange(m);
+            });
+            bully = new Bully(id, discovery.members(), this::log); // inainte de startListening: callback-ul il foloseste
             discovery.startListening();
             discovery.startAnnouncing(port);
             discovery.startMonitoring();
+            bully.start();
             while (true) {
                 Socket socket = server.accept();
                 pool.submit(() -> handle(socket));
@@ -102,6 +107,11 @@ public class StorageNode {
                     handlePut(h, in, out);
                 } else if (h[0].equals("GET") && h.length == 2) {
                     handleGet(h, out);
+                } else if (h[0].equals("ELECTION") && h.length == 2 && Bully.rank(h[1]) >= 0) {
+                    Protocol.writeHeader(out, bully.onElection(h[1]));
+                } else if (h[0].equals("COORDINATOR") && h.length == 2 && Bully.rank(h[1]) >= 0) {
+                    bully.onCoordinator(h[1]);
+                    Protocol.writeHeader(out, "ACK");
                 } else {
                     Protocol.writeHeader(out, "ERROR antet invalid");
                 }
