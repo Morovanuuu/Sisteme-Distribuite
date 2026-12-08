@@ -31,7 +31,7 @@ coordonator raspunde `NOT_COORDINATOR <id>` si clientul repeta cererea la coordo
 ```
 > nodes
 n1   192.168.56.1:7001  ACTIV
-n2   192.168.56.1:7002  ACTIV  [coordonator]
+n2   192.168.56.1:7002  ACTIV  [coordonator, mandat 3]
 n3   192.168.56.1:7003  CAZUT
 ```
 Daca coordonatorul tocmai a cazut: `Eroare: coordonatorul n3 nu raspunde`; in timpul alegerii: `Eroare: coordonator necunoscut (alegere in curs), reincearca`.
@@ -53,8 +53,8 @@ Grupul e lista din `Discovery`, iar mesajele merg pe portul TCP al nodului:
 
 | Mesaj | Cine il trimite | Cui | Raspuns |
 | :--- | :--- | :--- | :--- |
-| `ELECTION <id>` | nodul care porneste alegerea | nodurile mai mari, care nu sunt `CAZUT` | `OK <id>` |
-| `COORDINATOR <id>` | castigatorul | nodurile mai mici | `ACK` |
+| `ELECTION <id> <mandat>` | nodul care porneste alegerea | nodurile mai mari, care nu sunt `CAZUT` | `OK <id>` |
+| `COORDINATOR <id> <mandat>` | castigatorul | toate celelalte noduri | `ACK`, sau `STALE <mandat curent>` |
 
 Fara niciun `OK` in 500 ms nodul devine coordonator; cu un `OK` asteapta `COORDINATOR` 2 s, apoi reia alegerea.
 Alegerea porneste: la pornire (dupa 2,5 s, o runda de `HELLO`), cand coordonatorul devine `CAZUT`, si cand coordonatorul
@@ -69,6 +69,18 @@ Masurat cu 3 noduri, `kill -9` pe coordonatorul n3: n2 devine coordonator dupa 3
 10:41:06.972 [n1] coordonator nou: n2
 ```
 La repornire, n3 isi ia rolul inapoi (`coordonator nou: n3` pe n1 si n2 in ~2 s).
+
+### Numarul de mandat (epoch)
+Fiecare nod tine cel mai mare mandat vazut; castigatorul ia `mandat + 1` si il trimite in `COORDINATOR`.
+Un `COORDINATOR` cu mandat mai mic e refuzat cu `STALE <mandat curent>`, iar liderul depasit renunta si reia alegerea.
+`ELECTION` poarta si el mandatul, asa ca un lider inghetat care revine afla imediat ca a fost inlocuit:
+```
+[n3] mandatul meu (1) a expirat, curent 3
+[n1] ignor COORDINATOR de la n3: mandatul 1 a expirat (curent 3)
+```
+Test: suspenda coordonatorul peste 5 s (Resource Monitor → clic dreapta pe `java.exe` → *Suspend Process*), apoi reia-l.
+Limita: in primele milisecunde dupa trezire, inainte sa primeasca vreun mesaj, liderul vechi inca se crede coordonator;
+inchiderea completa a ferestrei cere vot cu majoritate (ca in ZooKeeper/MongoDB), nu doar Bully.
 
 ## Verificare
 ```bash
