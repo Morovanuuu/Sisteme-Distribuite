@@ -14,11 +14,16 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import ro.ubm.sd.common.Discovery;
+import ro.ubm.sd.common.Discovery.Member;
+import ro.ubm.sd.common.Discovery.State;
 import ro.ubm.sd.common.Protocol;
 
 public class StorageNode {
@@ -107,6 +112,9 @@ public class StorageNode {
                     handlePut(h, in, out);
                 } else if (h[0].equals("GET") && h.length == 2) {
                     handleGet(h, out);
+                } else if (h[0].equals("GET_NODES") && h.length == 1) {
+                    Protocol.writeHeader(out, nodesReply(id, bully.coordinator(), socket.getLocalAddress().getHostAddress(),
+                            socket.getLocalPort(), discovery.members().values()));
                 } else if (h[0].equals("ELECTION") && h.length == 2 && Bully.rank(h[1]) >= 0) {
                     Protocol.writeHeader(out, bully.onElection(h[1]));
                 } else if (h[0].equals("COORDINATOR") && h.length == 2 && Bully.rank(h[1]) >= 0) {
@@ -121,6 +129,22 @@ public class StorageNode {
         } catch (IOException e) {
             log("conexiune esuata: " + e);
         }
+    }
+
+    // GET_NODES: raspunde doar coordonatorul, cu "NODES <coordonator> id;ip;port;stare ..." sortat dupa rang;
+    // ceilalti trimit clientul la el cu "NOT_COORDINATOR [id]"
+    static String nodesReply(String selfId, String coordinator, String selfAddress, int selfPort, Collection<Member> members) {
+        if (!selfId.equals(coordinator)) {
+            return coordinator == null ? "NOT_COORDINATOR" : "NOT_COORDINATOR " + coordinator;
+        }
+        Map<Integer, String> byRank = new TreeMap<>();
+        byRank.put(Bully.rank(selfId), selfId + ";" + selfAddress + ";" + selfPort + ";" + State.ACTIV);
+        for (Member m : members) {
+            if (Bully.rank(m.id()) >= 0) { // ID-uri straine (ex. cu spatiu) ar strica antetul
+                byRank.put(Bully.rank(m.id()), m.id() + ";" + m.address().getHostAddress() + ";" + m.port() + ";" + m.state());
+            }
+        }
+        return "NODES " + selfId + " " + String.join(" ", byRank.values());
     }
 
     // PUT <nume> <dimensiune> <sha256> + octeti
