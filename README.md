@@ -26,6 +26,16 @@ java -cp target/classes ro.ubm.sd.client.Client
 
 Comenzi în client: `nodes`, `put <nod> <fișier>`, `get <nod> <nume> <destinație>`, `exit`. Numele fișierelor nu pot conține spații.
 
+`nodes` cere lista coordonatorului (`GET_NODES`): clientul intreaba orice nod descoperit, iar un nod care nu e
+coordonator raspunde `NOT_COORDINATOR <id>` si clientul repeta cererea la coordonator:
+```
+> nodes
+n1   192.168.56.1:7001  ACTIV
+n2   192.168.56.1:7002  ACTIV  [coordonator]
+n3   192.168.56.1:7003  CAZUT
+```
+Daca coordonatorul tocmai a cazut: `Eroare: coordonatorul n3 nu raspunde`; in timpul alegerii: `Eroare: coordonator necunoscut (alegere in curs), reincearca`.
+
 Grupul multicast este `239.255.0.k`, port 4446, unde `k` e numărul echipei (constanta `GROUP` din `Protocol.java`).
 
 ## Detectarea defectelor (Etapa 3)
@@ -66,4 +76,5 @@ javac --release 17 -d target/classes src/ro/ubm/sd/common/*.java src/ro/ubm/sd/n
 java -cp target/classes ro.ubm.sd.common.ProtocolCheck
 java -cp target/classes ro.ubm.sd.common.DiscoveryCheck
 java -cp target/classes ro.ubm.sd.node.BullyCheck
+java -cp target/classes ro.ubm.sd.node.StorageNodeCheck
 ```
