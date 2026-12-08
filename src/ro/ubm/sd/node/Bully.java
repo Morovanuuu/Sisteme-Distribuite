@@ -43,6 +43,7 @@ final class Bully {
     private final AtomicBoolean electing = new AtomicBoolean(false);
     private final Object lock = new Object(); // pentru asteptarea COORDINATOR
     private volatile String coordinator;
+    private long epoch; // cel mai mare mandat vazut; creste la fiecare victorie (protejat de this)
 
     Bully(String selfId, Map<String, Member> members, Consumer<String> log) {
         this.selfId = selfId;
@@ -60,8 +61,22 @@ final class Bully {
         return m.matches() ? Integer.parseInt(m.group(1)) : -1;
     }
 
+    // Mandatul vine de pe retea: numar >= 0, altfel -1
+    static long epochOf(String s) {
+        try {
+            long e = Long.parseLong(s);
+            return e >= 0 ? e : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     String coordinator() {
         return coordinator;
+    }
+
+    synchronized long epoch() {
+        return epoch;
     }
 
     void start() {
@@ -70,18 +85,39 @@ final class Bully {
     }
 
     // Raspunsul OK pleaca imediat; alegerea proprie ruleaza pe alt fir, altfel cel care a intrebat ar astepta peste timeout
-    String onElection(String from) {
+    String onElection(String from, long senderEpoch) {
         log.accept("<- ELECTION de la " + from);
+        observe(senderEpoch);
         pool.submit(() -> startElection("ELECTION de la " + from));
         return "OK " + selfId;
     }
 
-    void onCoordinator(String from) {
-        coordinator = from;
+    // Intoarce raspunsul: ACK, sau "STALE <mandat curent>" pentru un lider depasit
+    String onCoordinator(String from, long senderEpoch) {
+        synchronized (this) {
+            if (senderEpoch < epoch) {
+                log.accept("ignor COORDINATOR de la " + from + ": mandatul " + senderEpoch + " a expirat (curent " + epoch + ")");
+                return "STALE " + epoch;
+            }
+            epoch = senderEpoch;
+            coordinator = from;
+        }
         stopElection();
-        log.accept("coordonator nou: " + from);
+        log.accept("coordonator nou: " + from + " (mandat " + senderEpoch + ")");
         if (rank(from) < selfRank) {
             startElection("coordonator mai mic: " + from); // il "bruscam"
+        }
+        return "ACK";
+    }
+
+    // Un mandat mai mare decat al meu inseamna ca intre timp a fost ales altcineva
+    private synchronized void observe(long seen) {
+        if (seen > epoch) {
+            if (selfId.equals(coordinator)) {
+                log.accept("mandatul meu (" + epoch + ") a expirat, curent " + seen);
+                coordinator = null;
+            }
+            epoch = seen;
         }
     }
 
@@ -108,7 +144,7 @@ final class Bully {
             while (true) {
                 boolean anyOk = false;
                 for (Member m : alive(r -> r > selfRank)) {
-                    String reply = send(m, "ELECTION");
+                    String reply = send(m, "ELECTION " + selfId + " " + epoch());
                     if (reply != null && reply.startsWith("OK")) {
                         anyOk = true;
                     }
@@ -139,12 +175,21 @@ final class Bully {
     }
 
     private void becomeCoordinator() {
-        coordinator = selfId;
+        long term;
+        synchronized (this) {
+            term = ++epoch;
+            coordinator = selfId;
+        }
         stopElection();
-        log.accept("*** SUNT COORDONATOR (" + selfId + ") ***");
+        log.accept("*** SUNT COORDONATOR (" + selfId + ", mandat " + term + ") ***");
         // si catre cei mai mari: daca unul e viu dar n-a raspuns la timp, primeste COORDINATOR de la un mai mic si ne contesta
         for (Member m : alive(r -> r >= 0)) {
-            send(m, "COORDINATOR");
+            String reply = send(m, "COORDINATOR " + selfId + " " + term);
+            if (reply != null && reply.startsWith("STALE ")) {
+                observe(epochOf(reply.substring(6))); // m-am trezit dupa ce a fost ales altul
+                startElection("mandat expirat");
+                return;
+            }
         }
     }
 
@@ -161,13 +206,14 @@ final class Bully {
                 .toList();
     }
 
-    // Trimite "TIP idPropriu" si intoarce raspunsul, sau null daca nodul nu raspunde in TIMEOUT_MS
-    private String send(Member to, String type) {
+    // Trimite antetul ("TIP idPropriu mandat") si intoarce raspunsul, sau null daca nodul nu raspunde in TIMEOUT_MS
+    private String send(Member to, String header) {
+        String type = header.split(" ")[0];
         log.accept("-> " + type + " " + to.id());
         try (Socket s = new Socket()) {
             s.connect(new InetSocketAddress(to.address(), to.port()), TIMEOUT_MS);
             s.setSoTimeout(TIMEOUT_MS);
-            Protocol.writeHeader(new DataOutputStream(new BufferedOutputStream(s.getOutputStream())), type + " " + selfId);
+            Protocol.writeHeader(new DataOutputStream(new BufferedOutputStream(s.getOutputStream())), header);
             return String.join(" ", Protocol.readHeader(new DataInputStream(new BufferedInputStream(s.getInputStream()))));
         } catch (IOException | IllegalArgumentException e) { // port invalid venit intr-un HELLO: tratat ca nod care nu raspunde
             log.accept("   " + to.id() + " nu raspunde (" + e.getClass().getSimpleName() + ")");

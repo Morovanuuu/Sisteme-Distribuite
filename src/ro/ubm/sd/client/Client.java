@@ -90,14 +90,14 @@ public class Client {
             System.out.println("Eroare: coordonator necunoscut (alegere in curs), reincearca");
             return;
         }
-        if (!h[0].equals("NODES") || h.length < 3) {
+        if (!h[0].equals("NODES") || h.length < 4) {
             System.out.println(String.join(" ", h));
             return;
         }
-        for (int i = 2; i < h.length; i++) {
+        for (int i = 3; i < h.length; i++) {
             String[] f = h[i].split(";");
             if (f.length == 4) {
-                System.out.printf("%-4s %s:%s  %s%s%n", f[0], f[1], f[2], f[3], f[0].equals(h[1]) ? "  [coordonator]" : "");
+                System.out.printf("%-4s %s:%s  %s%s%n", f[0], f[1], f[2], f[3], f[0].equals(h[1]) ? "  [coordonator, mandat " + h[2] + "]" : "");
             }
         }
     }

@@ -113,13 +113,12 @@ public class StorageNode {
                 } else if (h[0].equals("GET") && h.length == 2) {
                     handleGet(h, out);
                 } else if (h[0].equals("GET_NODES") && h.length == 1) {
-                    Protocol.writeHeader(out, nodesReply(id, bully.coordinator(), socket.getLocalAddress().getHostAddress(),
+                    Protocol.writeHeader(out, nodesReply(id, bully.coordinator(), bully.epoch(), socket.getLocalAddress().getHostAddress(),
                             socket.getLocalPort(), discovery.members().values()));
-                } else if (h[0].equals("ELECTION") && h.length == 2 && Bully.rank(h[1]) >= 0) {
-                    Protocol.writeHeader(out, bully.onElection(h[1]));
-                } else if (h[0].equals("COORDINATOR") && h.length == 2 && Bully.rank(h[1]) >= 0) {
-                    bully.onCoordinator(h[1]);
-                    Protocol.writeHeader(out, "ACK");
+                } else if (h[0].equals("ELECTION") && h.length == 3 && Bully.rank(h[1]) >= 0 && Bully.epochOf(h[2]) >= 0) {
+                    Protocol.writeHeader(out, bully.onElection(h[1], Bully.epochOf(h[2])));
+                } else if (h[0].equals("COORDINATOR") && h.length == 3 && Bully.rank(h[1]) >= 0 && Bully.epochOf(h[2]) >= 0) {
+                    Protocol.writeHeader(out, bully.onCoordinator(h[1], Bully.epochOf(h[2])));
                 } else {
                     Protocol.writeHeader(out, "ERROR antet invalid");
                 }
@@ -131,9 +130,9 @@ public class StorageNode {
         }
     }
 
-    // GET_NODES: raspunde doar coordonatorul, cu "NODES <coordonator> id;ip;port;stare ..." sortat dupa rang;
+    // GET_NODES: raspunde doar coordonatorul, cu "NODES <coordonator> <mandat> id;ip;port;stare ..." sortat dupa rang;
     // ceilalti trimit clientul la el cu "NOT_COORDINATOR [id]"
-    static String nodesReply(String selfId, String coordinator, String selfAddress, int selfPort, Collection<Member> members) {
+    static String nodesReply(String selfId, String coordinator, long epoch, String selfAddress, int selfPort, Collection<Member> members) {
         if (!selfId.equals(coordinator)) {
             return coordinator == null ? "NOT_COORDINATOR" : "NOT_COORDINATOR " + coordinator;
         }
@@ -144,7 +143,7 @@ public class StorageNode {
                 byRank.put(Bully.rank(m.id()), m.id() + ";" + m.address().getHostAddress() + ";" + m.port() + ";" + m.state());
             }
         }
-        return "NODES " + selfId + " " + String.join(" ", byRank.values());
+        return "NODES " + selfId + " " + epoch + " " + String.join(" ", byRank.values());
     }
 
     // PUT <nume> <dimensiune> <sha256> + octeti
